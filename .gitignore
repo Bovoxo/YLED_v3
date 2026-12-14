@@ -22,3 +22,7 @@ temp_downloads/
 
 # Environment
 .env
+
+# Secrets / Cookies
+cookies.txt
+*cookies*.txt

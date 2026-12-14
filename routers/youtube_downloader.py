@@ -84,6 +84,11 @@ def stahnout_na_pozadi(req: DownloadRequest, task_id: str):
             'no_warnings': True,
         }
 
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cookies_path = os.getenv("YT_COOKIES_FILE", "").strip() or os.path.join(root_dir, "cookies.txt")
+        if cookies_path and os.path.isfile(cookies_path):
+            ydl_opts['cookiefile'] = cookies_path
+
         if req.mode == "audio":
             ydl_opts.update({
                 'format': 'bestaudio/best',

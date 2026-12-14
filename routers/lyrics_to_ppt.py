@@ -2,7 +2,9 @@ import os
 import re
 import math
 import io
+from typing import Optional
 from urllib.parse import quote
+import requests
 from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -27,44 +29,128 @@ class PPTXRequest(BaseModel):
     nazev_souboru: str = "Píseň"
     tema: str = "dark" # "dark", "light", "stage"
 
+def _vycistit_text(text: str) -> str:
+    """Sjednotí konce řádků, odstraní časové značky [mm:ss.xx] a zbytečné prázdné řádky."""
+    vycisteny = text.replace('\r\n', '\n')
+    vycisteny = re.sub(r"^\[\d{2}:\d{2}(?:\.\d{2,3})?\]\s*", "", vycisteny, flags=re.MULTILINE)
+    vycisteny = re.sub(r'\n{3,}', '\n\n', vycisteny)
+    return vycisteny.strip()
+
+
+def _hledat_lrclib(pisen: str, interpret: str) -> Optional[dict]:
+    """Vyhledá text písně přes oficiální JSON API LRCLIB."""
+    headers = {"User-Agent": "YLeventdeck/3.0 (https://yleventdeck.cloud)"}
+    dotazy = []
+    if interpret:
+        dotazy.append({"track_name": pisen, "artist_name": interpret})
+        dotazy.append({"q": f"{interpret} {pisen}"})
+    else:
+        dotazy.append({"q": pisen})
+
+    for params in dotazy:
+        try:
+            res = requests.get(
+                "https://lrclib.net/api/search",
+                params=params,
+                headers=headers,
+                timeout=10,
+            )
+            if not res.ok:
+                continue
+            polozky = res.json()
+            if not isinstance(polozky, list):
+                continue
+
+            for item in polozky:
+                surovy = (item.get("plainLyrics") or "").strip() or (item.get("syncedLyrics") or "").strip()
+                if not surovy:
+                    continue
+                vycisteny = _vycistit_text(surovy)
+                if vycisteny:
+                    return {
+                        "text": vycisteny,
+                        "nazev": item.get("trackName") or pisen,
+                        "umelec": item.get("artistName") or interpret,
+                        "zdroj": "LRCLIB",
+                    }
+        except Exception:
+            continue
+
+    return None
+
+
+def _hledat_lyrics_ovh(pisen: str, interpret: str) -> Optional[dict]:
+    """Záložní vyhledání textu přes API lyrics.ovh (vyžaduje interpreta)."""
+    if not interpret:
+        return None
+    try:
+        url = f"https://api.lyrics.ovh/v1/{quote(interpret)}/{quote(pisen)}"
+        res = requests.get(url, timeout=8)
+        if not res.ok:
+            return None
+        data = res.json()
+        surovy = (data.get("lyrics") or "").strip()
+        if not surovy:
+            return None
+        vycisteny = _vycistit_text(surovy)
+        if vycisteny:
+            return {
+                "text": vycisteny,
+                "nazev": pisen,
+                "umelec": interpret,
+                "zdroj": "lyrics.ovh",
+            }
+    except Exception:
+        pass
+    return None
+
+
 @router.post("/vyhledat-text")
 def search_lyrics(req: SearchRequest):
     """
-    Vyhledá text písně na Genius.com a vyčistí nežádoucí značky.
+    Vyhledá text písně (primárně LRCLIB API, dále lyrics.ovh a volitelně Genius)
+    a vyčistí nežádoucí značky.
     """
-    if not req.pisen.strip():
+    pisen = req.pisen.strip()
+    interpret = req.interpret.strip() if req.interpret else ""
+
+    if not pisen:
         return {"chyba": "Zadej název písně."}
 
-    if not GENIUS_TOKEN:
-        return {"chyba": "Na serveru není nastaven GENIUS_TOKEN v souboru .env."}
+    # 1. Primární zdroj: LRCLIB JSON API (funguje spolehlivě i z VPS datacentra)
+    vysledek = _hledat_lrclib(pisen, interpret)
+    if vysledek:
+        return vysledek
 
-    try:
-        genius = lyricsgenius.Genius(GENIUS_TOKEN)
-        song_data = genius.search_song(req.pisen.strip(), req.interpret.strip() if req.interpret else "")
+    # 2. Záložní zdroj: lyrics.ovh
+    vysledek = _hledat_lyrics_ovh(pisen, interpret)
+    if vysledek:
+        return vysledek
 
-        if song_data and song_data.lyrics:
-            text = song_data.lyrics
-            # Vyčištění typických artefaktů z Genius
-            text = re.sub(r"^\d+ Contributors", "", text)
-            text = re.sub(r"^.*?Lyrics", "", text, flags=re.DOTALL) if "Lyrics" in text[:60] else text
-            text = re.sub(r"\[.*?\]", "", text) # Odstranění sekcí jako [Chorus], [Verse 1]
-            text = re.sub(r"\d*Embed$", "", text)
-            text = text.replace('\r\n', '\n')
-            text = re.sub(r'\n{3,}', '\n\n', text)
-            
-            vycisteny = text.strip()
-            if not vycisteny:
-                return {"chyba": "Text písně byl nalezen, ale po vyčištění nezůstal žádný obsah."}
+    # 3. Poslední záloha: Genius (může být blokován Cloudflarem z VPS IP)
+    if GENIUS_TOKEN:
+        try:
+            genius = lyricsgenius.Genius(GENIUS_TOKEN, verbose=False, timeout=8)
+            song_data = genius.search_song(pisen, interpret)
 
-            return {
-                "text": vycisteny,
-                "nazev": song_data.title,
-                "umelec": song_data.artist
-            }
-        else:
-            return {"chyba": "Píseň nebyla na Genius.com nalezena."}
-    except Exception as e:
-        return {"chyba": f"Chyba při komunikaci s Genius: {str(e)}"}
+            if song_data and song_data.lyrics:
+                text = song_data.lyrics
+                text = re.sub(r"^\d+ Contributors", "", text)
+                text = re.sub(r"^.*?Lyrics", "", text, flags=re.DOTALL) if "Lyrics" in text[:60] else text
+                text = re.sub(r"\[.*?\]", "", text)
+                text = re.sub(r"\d*Embed$", "", text)
+                vycisteny = _vycistit_text(text)
+                if vycisteny:
+                    return {
+                        "text": vycisteny,
+                        "nazev": song_data.title,
+                        "umelec": song_data.artist,
+                        "zdroj": "Genius",
+                    }
+        except Exception:
+            pass
+
+    return {"chyba": "Píseň nebyla nalezena. Zkus upřesnit název/interpreta nebo vlož text ručně."}
 
 @router.post("/vytvorit-prezentaci")
 def create_pptx(req: PPTXRequest):

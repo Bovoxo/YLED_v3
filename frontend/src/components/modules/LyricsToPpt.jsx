@@ -18,7 +18,7 @@ export default function LyricsToPpt() {
     }
 
     setHledam(true)
-    setStatus({ typ: 'info', text: 'Hledám text na Genius.com...' })
+    setStatus({ typ: 'info', text: 'Hledám text písně...' })
 
     try {
       const res = await fetch('/api/vyhledat-text', {
@@ -90,7 +90,7 @@ export default function LyricsToPpt() {
         </div>
         <h2 style={{ fontSize: '24px', fontWeight: '700', marginBottom: '6px' }}>Texty do PowerPointu</h2>
         <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>
-          Vyhledej text na Genius nebo vlož vlastní a stáhni připravený .pptx na promítání
+          Vyhledej text písně nebo vlož vlastní a stáhni připravený .pptx na promítání
         </p>
       </div>
 

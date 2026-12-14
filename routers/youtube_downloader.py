@@ -3,7 +3,7 @@ import re
 import uuid
 import shutil
 import threading
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -134,11 +134,35 @@ def stahnout_na_pozadi(req: DownloadRequest, task_id: str):
     except Exception as e:
         STAVY_STAHOVANI[task_id] = {"status": "chyba", "chyba": str(e)}
 
+ALLOWED_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+}
+
+def je_platna_youtube_url(url: str) -> bool:
+    """Ověří, že URL používá http/https a směřuje výhradně na doménu YouTube."""
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+
+    if parsed.scheme not in ("http", "https"):
+        return False
+
+    hostname = (parsed.hostname or "").lower()
+    return hostname in ALLOWED_YOUTUBE_HOSTS
+
 @router.post("/stahnout-yt-start")
 def start_download(req: DownloadRequest):
     """Zahájí proces stahování a vrátí unikátní task_id."""
-    if not req.url or "http" not in req.url:
-        return {"chyba": "Zadej platný odkaz na YouTube."}
+    if not req.url or not je_platna_youtube_url(req.url):
+        return {"chyba": "Zadej platný odkaz na YouTube (youtube.com nebo youtu.be)."}
+
+    req.url = req.url.strip()
 
     task_id = str(uuid.uuid4())
     STAVY_STAHOVANI[task_id] = {

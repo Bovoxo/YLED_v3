@@ -12,6 +12,7 @@ router = APIRouter()
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOUNDS_DIR = os.path.join(ROOT_DIR, "frontend", "public", "zvuky")
 CONFIG_FILE = os.path.join(ROOT_DIR, "soundboard_config.json")
+MAX_SOUND_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB
 
 # Zajistíme, že složka pro zvuky existuje
 os.makedirs(SOUNDS_DIR, exist_ok=True)
@@ -69,19 +70,43 @@ async def upload_sound(file: UploadFile = File(...), custom_name: Optional[str] 
     if not file.filename:
         raise HTTPException(status_code=400, detail="Chybí název souboru.")
 
-    ext = os.path.splitext(file.filename)[1].lower()
-    povolené = {".mp3", ".wav", ".ogg", ".m4a", ".aac"}
-    if ext not in povolené:
-        raise HTTPException(status_code=400, detail=f"Nepodporovaný formát. Povoleno: {', '.join(povolené)}")
+    puvodni_nazev = os.path.basename(file.filename).replace("..", "")
+    cisty_nazev = "".join(c for c in puvodni_nazev if c.isalnum() or c in "._- ").lstrip(". ")
+    stem, ext = os.path.splitext(cisty_nazev)
+    ext = ext.lower()
 
-    # Bezpečný název souboru
-    cisty_nazev = "".join(c for c in file.filename if c.isalnum() or c in "._- ")
+    povolene = {".mp3", ".wav", ".ogg", ".m4a", ".aac"}
+    if not stem or ext not in povolene:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Neplatný název nebo nepodporovaný formát. Povoleno: {', '.join(sorted(povolene))}"
+        )
+
     cilova_cesta = os.path.join(SOUNDS_DIR, cisty_nazev)
+    celkem_bajtu = 0
+    chunk_size = 64 * 1024
 
-    with open(cilova_cesta, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    try:
+        with open(cilova_cesta, "wb") as buffer:
+            while True:
+                chunk = file.file.read(chunk_size)
+                if not chunk:
+                    break
+                celkem_bajtu += len(chunk)
+                if celkem_bajtu > MAX_SOUND_SIZE_BYTES:
+                    buffer.close()
+                    if os.path.exists(cilova_cesta):
+                        os.remove(cilova_cesta)
+                    raise HTTPException(status_code=413, detail="Soubor je příliš velký (maximum je 20 MB).")
+                buffer.write(chunk)
+    except HTTPException:
+        raise
+    except Exception as e:
+        if os.path.exists(cilova_cesta):
+            os.remove(cilova_cesta)
+        raise HTTPException(status_code=500, detail=f"Chyba při ukládání souboru: {str(e)}")
 
-    zobrazovany_nazev = custom_name.strip() if custom_name else os.path.splitext(cisty_nazev)[0].replace("_", " ")
+    zobrazovany_nazev = custom_name.strip() if custom_name else stem.replace("_", " ")
 
     return {
         "status": "ok",

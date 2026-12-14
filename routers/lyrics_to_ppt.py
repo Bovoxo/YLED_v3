@@ -14,9 +14,8 @@ import lyricsgenius
 
 router = APIRouter()
 
-# Načtení tokenu z prostředí s fallbackem na výchozí token
-DEFAULT_TOKEN = "YCvV3ZCX6orJkY9A4Jl6k6dl-fS55dbQTKhQ4XUIzjSqTwKy7Cbk69qhhxrKCkWv"
-GENIUS_TOKEN = os.getenv("GENIUS_TOKEN", DEFAULT_TOKEN)
+# Načtení tokenu výhradně z prostředí (.env)
+GENIUS_TOKEN = os.getenv("GENIUS_TOKEN", "").strip()
 
 class SearchRequest(BaseModel):
     interpret: str
@@ -35,6 +34,9 @@ def search_lyrics(req: SearchRequest):
     """
     if not req.pisen.strip():
         return {"chyba": "Zadej název písně."}
+
+    if not GENIUS_TOKEN:
+        return {"chyba": "Na serveru není nastaven GENIUS_TOKEN v souboru .env."}
 
     try:
         genius = lyricsgenius.Genius(GENIUS_TOKEN)

@@ -89,6 +89,10 @@ def stahnout_na_pozadi(req: DownloadRequest, task_id: str):
         if cookies_path and os.path.isfile(cookies_path):
             ydl_opts['cookiefile'] = cookies_path
 
+        node_path = shutil.which("node")
+        if node_path:
+            ydl_opts['js_runtimes'] = {'node': {'path': node_path}}
+
         if req.mode == "audio":
             ydl_opts.update({
                 'format': 'bestaudio/best',
